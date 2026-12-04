@@ -1,0 +1,95 @@
+name: Collect Battles and Deploy Dashboard
+
+on:
+  workflow_dispatch:
+
+  push:
+    branches:
+      - main
+
+  schedule:
+    - cron: '3-58/5 * * * *'
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: clash-royale-dashboard
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install Python dependencies
+        run: |
+          pip install requests python-dotenv
+
+      - name: Collect new battles
+        working-directory: backend
+        env:
+          CLASH_API_KEY: ${{ secrets.CLASH_API_KEY }}
+          PLAYER_TAG: ${{ secrets.PLAYER_TAG }}
+          CLASH_API_BASE_URL: ${{ secrets.CLASH_API_BASE_URL }}
+        run: python collector.py
+
+      - name: Export battle data
+        working-directory: backend
+        run: python export_data.py
+
+      - name: Preserve battle history
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git add -f backend/data/clash_royale.db
+
+          if ! git diff --cached --quiet; then
+            git commit -m "Update Clash Royale battle history"
+            git push origin main
+          fi
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci
+
+      - name: Build dashboard
+        working-directory: frontend
+        run: npm run build
+
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload dashboard
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: frontend/dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+
+    steps:
+      - name: Deploy dashboard
+        id: deployment
+        uses: actions/deploy-pages@v4
